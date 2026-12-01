@@ -104,8 +104,8 @@ BEGIN
   -- duplicate cleanup is performed before import during task review.
   SELECT array_agg(value) INTO v_ids
   FROM (
-    SELECT jsonb_array_elements_text(coalesce(item->'source_ids','[]'::jsonb)) AS value
-    FROM jsonb_array_elements(p_items) AS item
+    SELECT jsonb_array_elements_text(coalesce(item.value->'source_ids','[]'::jsonb)) AS value
+    FROM jsonb_array_elements(p_items) AS item(value)
   ) q;
 
   IF coalesce(cardinality(v_ids),0) <> (
