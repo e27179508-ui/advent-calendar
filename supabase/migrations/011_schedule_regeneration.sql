@@ -135,7 +135,10 @@ BEGIN
   FOR v_item IN SELECT value FROM jsonb_array_elements(p_items)
   LOOP
     IF jsonb_typeof(v_item) <> 'object'
-       OR coalesce(v_item->>'date','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2} coalesce(v_item->>'title','') = ''
+       OR length(coalesce(v_item->>'date','')) <> 10
+       OR substring(coalesce(v_item->>'date','') from 5 for 1) <> '-'
+       OR substring(coalesce(v_item->>'date','') from 8 for 1) <> '-'
+       OR coalesce(v_item->>'title','') = ''
        OR coalesce(v_item->>'description','') = ''
        OR coalesce(v_item->>'category','') NOT IN ('small','call','quest','meeting')
        OR jsonb_typeof(coalesce(v_item->'source_ids','[]'::jsonb)) <> 'array'
