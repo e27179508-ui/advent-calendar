@@ -37,8 +37,8 @@ BEGIN
   IF auth.uid() IS NULL OR NOT public.advent_is_organizer() THEN
     RAISE EXCEPTION 'Только организатор может задавать PIN-коды';
   END IF;
-  IF p_pin IS NULL OR p_pin !~ '^[0-9]{6}$' THEN
-    RAISE EXCEPTION 'PIN должен состоять ровно из 6 цифр';
+  IF p_pin IS NULL OR p_pin !~ '^[0-9]{4}$' THEN
+    RAISE EXCEPTION 'PIN должен состоять ровно из 4 цифры';
   END IF;
 
   SELECT id INTO v_id
@@ -81,8 +81,8 @@ BEGIN
   IF auth.uid() IS NULL THEN
     RAISE EXCEPTION 'Authentication required';
   END IF;
-  IF p_pin IS NULL OR p_pin !~ '^[0-9]{6}$' THEN
-    RAISE EXCEPTION 'Введите PIN из 6 цифр';
+  IF p_pin IS NULL OR p_pin !~ '^[0-9]{4}$' THEN
+    RAISE EXCEPTION 'Введите PIN из 4 цифры';
   END IF;
 
   SELECT * INTO v_person
@@ -141,3 +141,55 @@ REVOKE ALL ON FUNCTION public.advent_login_with_pin(text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.advent_pin_login_enabled() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.advent_set_participant_pin(text, text) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.advent_login_with_pin(text, text) TO authenticated;
+
+
+-- Private, organizer-managed final album. The generated source file is exchanged
+-- outside the app; only the organizer can publish the final HTML.
+ALTER TABLE public.advent_settings
+  ADD COLUMN IF NOT EXISTS album_published boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS album_html text;
+
+CREATE OR REPLACE FUNCTION public.advent_get_album()
+RETURNS TABLE(published boolean, html text)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF auth.uid() IS NULL OR NOT EXISTS (
+    SELECT 1 FROM public.participant_sessions WHERE auth_user_id = auth.uid()
+  ) THEN
+    RAISE EXCEPTION 'Authentication required';
+  END IF;
+  RETURN QUERY
+    SELECT coalesce(s.album_published, false),
+           CASE WHEN s.album_published OR public.advent_is_organizer()
+                THEN s.album_html ELSE NULL END
+    FROM public.advent_settings s WHERE s.id = 1;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.advent_publish_album(p_html text)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF auth.uid() IS NULL OR NOT public.advent_is_organizer() THEN
+    RAISE EXCEPTION 'Только организатор может публиковать альбом';
+  END IF;
+  IF p_html IS NULL OR length(p_html) < 40 OR length(p_html) > 2000000
+     OR p_html !~* '<html[ >]' THEN
+    RAISE EXCEPTION 'Нужен полный HTML-документ размером до 2 МБ';
+  END IF;
+  UPDATE public.advent_settings
+  SET album_html = p_html, album_published = true
+  WHERE id = 1;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.advent_get_album() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.advent_publish_album(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.advent_get_album() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.advent_publish_album(text) TO authenticated;
