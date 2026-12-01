@@ -229,3 +229,97 @@ REVOKE ALL ON FUNCTION public.advent_calendar_dates() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.advent_calendar_dates() TO authenticated;
 REVOKE ALL ON FUNCTION public.advent_schedule_status() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.advent_schedule_status() TO authenticated;
+
+
+-- Export both opened history and unopened scheduled items so later batches can
+-- be semantically deduplicated against everything already assigned.
+CREATE OR REPLACE FUNCTION public.advent_export_calendar_history()
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_timezone text;
+  v_today date;
+  v_start date;
+  v_end date;
+  v_opened jsonb;
+  v_scheduled jsonb;
+  v_remaining jsonb;
+  v_used jsonb;
+  v_counts jsonb;
+BEGIN
+  IF auth.uid() IS NULL OR NOT public.advent_is_organizer() THEN
+    RAISE EXCEPTION 'Только организатор может выгружать историю календаря';
+  END IF;
+
+  SELECT timezone, start_date, end_date INTO v_timezone, v_start, v_end
+  FROM public.advent_settings WHERE id = 1;
+  IF v_timezone IS NULL OR v_start IS NULL OR v_end IS NULL THEN
+    RAISE EXCEPTION 'Настройки адвента не найдены';
+  END IF;
+  v_today := ((now() AT TIME ZONE v_timezone) - interval '2 hours')::date;
+
+  SELECT coalesce(jsonb_agg(jsonb_build_object(
+    'date', cd.calendar_date,
+    'opened_at', cd.opened_at,
+    'title', coalesce(cd.original_title, t.title),
+    'description', coalesce(cd.original_description, t.description),
+    'category', t.category,
+    'source_ids', to_jsonb(coalesce(ps.source_ids, ARRAY[]::text[]))
+  ) ORDER BY cd.calendar_date), '[]'::jsonb)
+  INTO v_opened
+  FROM public.calendar_days cd
+  LEFT JOIN public.tasks t ON t.id = cd.task_id
+  LEFT JOIN public.advent_private_schedule ps ON ps.calendar_date = cd.calendar_date;
+
+  SELECT coalesce(jsonb_agg(jsonb_build_object(
+    'date', ps.calendar_date,
+    'title', ps.task_payload->>'title',
+    'description', ps.task_payload->>'description',
+    'category', ps.task_payload->>'category',
+    'source_ids', to_jsonb(coalesce(ps.source_ids, ARRAY[]::text[]))
+  ) ORDER BY ps.calendar_date), '[]'::jsonb)
+  INTO v_scheduled
+  FROM public.advent_private_schedule ps
+  WHERE NOT EXISTS (
+    SELECT 1 FROM public.calendar_days cd WHERE cd.calendar_date = ps.calendar_date
+  );
+
+  SELECT coalesce(jsonb_agg(to_jsonb(g.d::date::text) ORDER BY g.d), '[]'::jsonb)
+  INTO v_remaining
+  FROM generate_series(greatest(v_today, v_start)::timestamp, v_end::timestamp, interval '1 day') AS g(d)
+  WHERE NOT EXISTS (
+    SELECT 1 FROM public.calendar_days cd WHERE cd.calendar_date = g.d::date
+  );
+
+  SELECT coalesce(jsonb_agg(DISTINCT source_id), '[]'::jsonb)
+  INTO v_used
+  FROM public.advent_private_schedule ps
+  CROSS JOIN LATERAL unnest(ps.source_ids) AS u(source_id);
+
+  SELECT jsonb_build_object(
+    'small', count(*) FILTER (WHERE t.category = 'small'),
+    'call', count(*) FILTER (WHERE t.category = 'call'),
+    'quest', count(*) FILTER (WHERE t.category = 'quest'),
+    'meeting', count(*) FILTER (WHERE t.category = 'meeting')
+  ) INTO v_counts
+  FROM public.calendar_days cd
+  LEFT JOIN public.tasks t ON t.id = cd.task_id;
+
+  RETURN jsonb_build_object(
+    'version', 2,
+    'calendar_year', extract(year FROM v_start)::integer,
+    'timezone', v_timezone,
+    'today', v_today,
+    'generated_at', now(),
+    'opened_days', v_opened,
+    'scheduled_days', v_scheduled,
+    'remaining_dates', v_remaining,
+    'used_source_ids', v_used,
+    'opened_category_counts', v_counts,
+    'target_unique_tasks', 24
+  );
+END;
+$$;
