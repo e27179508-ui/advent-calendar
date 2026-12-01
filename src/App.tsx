@@ -22,7 +22,7 @@ export default function App() {
  const [feedback,setFeedback]=useState({rating:'',impressions:'',organization_difficulty:'',actual_duration_minutes:'',actual_budget:'',would_repeat:'',suggestions:''})
  const [albumPublished,setAlbumPublished]=useState(false),[albumHtml,setAlbumHtml]=useState(''),[albumFile,setAlbumFile]=useState<File|null>(null)
  const [taskForm,setTaskForm]=useState(blankTask),[editingTask,setEditingTask]=useState<string|null>(null),[saving,setSaving]=useState(false)
- const [completionIds,setCompletionIds]=useState<string[]>([]),[media,setMedia]=useState<any[]>([])
+ const [completionIds,setCompletionIds]=useState<string[]>([])
  const loadCalendar=useCallback(async()=>{
   if(!supabase)return
   const {data,error:e}=await supabase.from('calendar_days').select('calendar_date,task_id,opened_at,original_title,original_description').order('calendar_date')
