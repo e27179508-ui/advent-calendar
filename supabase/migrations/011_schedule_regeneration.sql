@@ -44,18 +44,18 @@ BEGIN
   LEFT JOIN public.tasks t ON t.id = cd.task_id
   LEFT JOIN public.advent_private_schedule ps ON ps.calendar_date = cd.calendar_date;
 
-  SELECT coalesce(jsonb_agg(to_jsonb(d::text) ORDER BY d), '[]'::jsonb)
+  SELECT coalesce(jsonb_agg(to_jsonb((d::date)::text) ORDER BY d), '[]'::jsonb)
   INTO v_remaining
   FROM generate_series(greatest(v_today, v_start)::timestamp, v_end::timestamp, interval '1 day') AS g(d)
   WHERE NOT EXISTS (
     SELECT 1 FROM public.calendar_days cd WHERE cd.calendar_date = g.d::date
   );
 
-  SELECT coalesce(jsonb_agg(DISTINCT sid), '[]'::jsonb)
+  SELECT coalesce(jsonb_agg(DISTINCT source_id), '[]'::jsonb)
   INTO v_used
   FROM public.calendar_days cd
   JOIN public.advent_private_schedule ps ON ps.calendar_date = cd.calendar_date
-  CROSS JOIN LATERAL unnest(ps.source_ids) AS sid;
+  CROSS JOIN LATERAL unnest(ps.source_ids) AS u(source_id);
 
   SELECT jsonb_build_object(
     'small', count(*) FILTER (WHERE t.category = 'small'),
@@ -140,6 +140,7 @@ BEGIN
        OR coalesce(v_item->>'description','') = ''
        OR coalesce(v_item->>'category','') NOT IN ('small','call','quest','meeting')
        OR jsonb_typeof(coalesce(v_item->'source_ids','[]'::jsonb)) <> 'array'
+       OR EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(v_item->'source_ids','[]'::jsonb)) AS s(value) WHERE jsonb_typeof(s.value) <> 'string')
        OR jsonb_typeof(coalesce(v_item->'is_extra','false'::jsonb)) <> 'boolean'
        OR coalesce(v_item->>'planning','spontaneous') NOT IN ('spontaneous','plan_ahead','coordinate_all')
        OR coalesce(v_item->>'budget','unknown') NOT IN ('free','under_500','over_500','unknown') THEN
