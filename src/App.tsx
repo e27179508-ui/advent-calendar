@@ -1,4 +1,5 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 
 type Profile = { participant_id: string; display_name: string; is_organizer: boolean }
