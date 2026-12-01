@@ -183,8 +183,8 @@ BEGIN
 
   SELECT count(DISTINCT value->>'date') INTO v_received
   FROM jsonb_array_elements(p_items);
-  IF v_received <> v_expected THEN
-    RAISE EXCEPTION 'В JSON должны быть уникальные даты для каждого оставшегося дня';
+  IF v_received <> jsonb_array_length(p_items) THEN
+    RAISE EXCEPTION 'В JSON даты должны быть уникальными';
   END IF;
 
   -- Partial imports update only the dates included in this JSON.
