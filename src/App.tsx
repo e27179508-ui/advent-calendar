@@ -12,7 +12,7 @@ type Report = { id: string; task_id: string; participant_id: string; content: st
 const days = Array.from({ length: 24 }, (_, i) => i + 1)
 const names = ['Лена', 'Маша', 'Полина']
 const blankTask = { title:'', description:'', category:'small',  planning:'spontaneous', budget:'free', constraints:'', is_extra:false }
-function zurichDate() { const p = new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Zurich',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()); const g=(t:string)=>p.find(x=>x.type===t)?.value??''; return `${g('year')}-${g('month')}-${g('day')}` }
+function zurichDate() { const shifted = new Date(Date.now() - 2 * 60 * 60 * 1000); const p = new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Zurich',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(shifted); const g=(t:string)=>p.find(x=>x.type===t)?.value??''; return `${g('year')}-${g('month')}-${g('day')}` }
 function dateForDay(n:number) { return `2026-12-${String(n).padStart(2,'0')}` }
 function categoryName(v:string) { return ({small:'Маленькое задание',call:'Время вместе · созвон',quest:'Мини-квест',meeting:'Личная встреча'} as Record<string,string>)[v]??v }
 function planningName(v:string) { return ({spontaneous:'Спонтанно',plan_ahead:'Договориться заранее',coordinate_all:'Согласовать время всех троих'} as Record<string,string>)[v]??v }
