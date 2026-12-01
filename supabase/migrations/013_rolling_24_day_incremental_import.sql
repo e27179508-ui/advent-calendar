@@ -64,10 +64,6 @@ BEGIN
   END IF;
   v_end := v_first + v_received - 1;
 
-  IF v_end > v_start + 23 THEN
-    RAISE EXCEPTION 'Загрузка выйдет за пределы 24-дневного календаря';
-  END IF;
-
   -- Validate every task before writing any rows.
   FOR v_item IN SELECT value FROM jsonb_array_elements(p_items)
   LOOP
@@ -203,8 +199,12 @@ BEGIN
   END IF;
 
   RETURN (
-    SELECT coalesce(jsonb_agg(to_jsonb(g.d::date::text) ORDER BY g.d), '[]'::jsonb)
-    FROM generate_series(v_start::timestamp, v_end::timestamp, interval '1 day') AS g(d)
+    SELECT coalesce(jsonb_agg(to_jsonb(x.calendar_date::text) ORDER BY x.calendar_date), '[]'::jsonb)
+    FROM (
+      SELECT calendar_date FROM public.advent_private_schedule
+      UNION
+      SELECT calendar_date FROM public.calendar_days
+    ) x
   );
 END;
 $$;
