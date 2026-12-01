@@ -20,7 +20,8 @@ export default function App() {
  const [daysOpened,setDaysOpened]=useState<Record<string,DayRow>>({}),[tasks,setTasks]=useState<Task[]>([])
  const [selected,setSelected]=useState<DayRow|null>(null),[reports,setReports]=useState<Report[]>([]),[myReport,setMyReport]=useState('')
  const [feedback,setFeedback]=useState({rating:'',impressions:'',organization_difficulty:'',actual_duration_minutes:'',actual_budget:'',would_repeat:'',suggestions:''})
- const [albumPublished,setAlbumPublished]=useState(false),[albumHtml,setAlbumHtml]=useState(''),[albumFile,setAlbumFile]=useState<File|null>(null)\n const [taskForm,setTaskForm]=useState(blankTask),[editingTask,setEditingTask]=useState<string|null>(null),[saving,setSaving]=useState(false)
+ const [albumPublished,setAlbumPublished]=useState(false),[albumHtml,setAlbumHtml]=useState(''),[albumFile,setAlbumFile]=useState<File|null>(null)
+ const [taskForm,setTaskForm]=useState(blankTask),[editingTask,setEditingTask]=useState<string|null>(null),[saving,setSaving]=useState(false)
  const [completionIds,setCompletionIds]=useState<string[]>([]),[media,setMedia]=useState<any[]>([])
  const loadCalendar=useCallback(async()=>{
   if(!supabase)return
