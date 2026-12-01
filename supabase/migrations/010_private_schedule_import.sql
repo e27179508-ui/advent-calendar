@@ -110,7 +110,7 @@ BEGIN
 
   SELECT task_payload INTO v_payload FROM public.advent_private_schedule WHERE calendar_date = v_today;
   IF v_payload IS NOT NULL THEN
-    SELECT id INTO v_creator FROM public.participants WHERE is_organizer = true ORDER BY created_at LIMIT 1;
+    SELECT id INTO v_creator FROM public.participants WHERE is_organizer = true LIMIT 1;
     INSERT INTO public.tasks(creator_id,title,description,category,duration_minutes,planning,budget,constraints,is_extra,status)
     VALUES (
       v_creator, v_payload->>'title', v_payload->>'description', v_payload->>'category',
@@ -118,11 +118,7 @@ BEGIN
       nullif(v_payload->>'constraints',''), coalesce((v_payload->>'is_extra')::boolean,false), 'assigned'
     ) RETURNING * INTO v_task;
   ELSE
-    SELECT * INTO v_task FROM public.tasks
-    WHERE status = 'ready' AND NOT EXISTS (SELECT 1 FROM public.calendar_days cd WHERE cd.task_id = tasks.id)
-    ORDER BY random() FOR UPDATE SKIP LOCKED LIMIT 1;
-    IF NOT FOUND THEN RAISE EXCEPTION 'Для этого дня ещё не импортировано расписание'; END IF;
-    UPDATE public.tasks SET status='assigned',updated_at=now() WHERE id=v_task.id RETURNING * INTO v_task;
+    RAISE EXCEPTION 'Расписание на декабрь ещё не импортировано организатором';
   END IF;
 
   INSERT INTO public.calendar_days(calendar_date,task_id,opened_at,original_title,original_description)
