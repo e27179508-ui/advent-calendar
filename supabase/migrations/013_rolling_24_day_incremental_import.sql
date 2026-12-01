@@ -18,6 +18,7 @@ DECLARE
   v_received integer;
   v_existing integer;
   v_opened integer;
+  v_total integer;
   v_item jsonb;
   v_date date;
   v_inserted integer := 0;
@@ -46,9 +47,14 @@ BEGIN
 
   SELECT count(*) INTO v_existing FROM public.advent_private_schedule;
   SELECT count(*) INTO v_opened FROM public.calendar_days;
+  SELECT count(*) INTO v_total FROM (
+    SELECT calendar_date FROM public.advent_private_schedule
+    UNION
+    SELECT calendar_date FROM public.calendar_days
+  ) u;
 
-  IF v_existing + v_opened + v_received > 24 THEN
-    RAISE EXCEPTION 'Можно назначить максимум 24 уникальных задания. Уже назначено или открыто: %, в этой загрузке: %', v_existing + v_opened, v_received;
+  IF v_total + v_received > 24 THEN
+    RAISE EXCEPTION 'Можно назначить максимум 24 уникальных задания. Уже назначено: %, в этой загрузке: %', v_total, v_received;
   END IF;
 
   IF v_existing = 0 AND v_opened = 0 THEN
@@ -138,8 +144,8 @@ BEGIN
     'imported', v_inserted,
     'opened', v_opened,
     'total_scheduled', v_existing + v_inserted,
-    'total_unique', v_existing + v_opened + v_inserted,
-    'remaining_slots', 24 - v_existing - v_opened - v_inserted,
+    'total_unique', v_total + v_inserted,
+    'remaining_slots', 24 - v_total - v_inserted,
     'first_date', v_first,
     'last_date', v_end
   );
@@ -155,20 +161,30 @@ AS $$
 DECLARE
   v_imported integer;
   v_opened integer;
+  v_scheduled integer;
+  v_total integer;
 BEGIN
   IF auth.uid() IS NULL OR NOT public.advent_is_organizer() THEN
     RAISE EXCEPTION 'Только организатор может смотреть статус расписания';
   END IF;
   SELECT count(*) INTO v_imported FROM public.advent_private_schedule;
   SELECT count(*) INTO v_opened FROM public.calendar_days;
+  SELECT count(*) INTO v_scheduled
+  FROM public.advent_private_schedule ps
+  WHERE NOT EXISTS (SELECT 1 FROM public.calendar_days cd WHERE cd.calendar_date = ps.calendar_date);
+  SELECT count(*) INTO v_total FROM (
+    SELECT calendar_date FROM public.advent_private_schedule
+    UNION
+    SELECT calendar_date FROM public.calendar_days
+  ) u;
   RETURN jsonb_build_object(
     'imported', v_imported,
     'opened', v_opened,
-    'remaining_scheduled', v_imported,
+    'remaining_scheduled', v_scheduled,
     'remaining_dates', 24 - v_opened,
-    'total_unique', v_imported + v_opened,
-    'remaining_slots', greatest(0, 24 - v_imported - v_opened),
-    'ready', v_imported + v_opened = 24
+    'total_unique', v_total,
+    'remaining_slots', greatest(0, 24 - v_total),
+    'ready', v_total = 24
   );
 END;
 $$;
