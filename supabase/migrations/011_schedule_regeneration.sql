@@ -167,8 +167,7 @@ BEGIN
     IF coalesce(v_item->>'budget','unknown') NOT IN ('free','under_500','over_500','unknown') THEN
       RAISE EXCEPTION 'Недопустимое значение budget';
     END IF;
-, название, описание, категорию и типы полей';
-    END IF;
+
     BEGIN
       v_date := (v_item->>'date')::date;
     EXCEPTION WHEN others THEN
