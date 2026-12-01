@@ -3,134 +3,65 @@ import type { FormEvent } from 'react'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 
 type Profile = { participant_id: string; display_name: string; is_organizer: boolean }
-type Task = { id: string; title: string; description: string; category: string; duration_minutes: number | null; planning: string; budget: string; constraints: string | null }
+type Task = { id: string; creator_id: string; title: string; description: string; category: string; duration_minutes: number | null; planning: string; budget: string; constraints: string | null; is_extra: boolean; status: string }
 type DayRow = { calendar_date: string; task_id: string; opened_at: string; original_title: string | null; original_description: string | null; task?: Task }
-type OpenResult = { calendar_date: string; opened_at: string; original_title: string; original_description: string; task: Task }
-
+type Report = { id: string; task_id: string; participant_id: string; content: string; is_finalized: boolean; updated_at: string }
 const days = Array.from({ length: 24 }, (_, i) => i + 1)
-const symbols = ['✦','❄','✧','❋','✦','❅','✧','❋']
 const names = ['Лена', 'Маша', 'Полина']
-function zurichDate() {
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Zurich', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date())
-  const get = (type: string) => parts.find(p => p.type === type)?.value ?? ''
-  return `${get('year')}-${get('month')}-${get('day')}`
-}
-function dateForDay(n: number) { return `2026-12-${String(n).padStart(2, '0')}` }
-function categoryName(category: string) {
-  return ({ small: 'Маленькое задание', call: 'Время вместе · созвон', quest: 'Мини-квест', meeting: 'Личная встреча' } as Record<string, string>)[category] ?? 'Наш сюрприз'
-}
-function planningName(value: string) {
-  return ({ spontaneous: 'Можно спонтанно', plan_ahead: 'Лучше договориться заранее', coordinate_all: 'Нужно согласовать время всех троих' } as Record<string, string>)[value] ?? value
-}
-function budgetName(value: string) {
-  return ({ free: 'Бесплатно', under_500: 'До 500 ₽', over_500: 'Более 500 ₽', unknown: 'Бюджет не указан' } as Record<string, string>)[value] ?? value
-}
-
+const blankTask = { title:'', description:'', category:'small', duration_minutes:'15', planning:'spontaneous', budget:'free', constraints:'', is_extra:false }
+function zurichDate() { const p = new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Zurich',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()); const g=(t:string)=>p.find(x=>x.type===t)?.value??''; return `${g('year')}-${g('month')}-${g('day')}` }
+function dateForDay(n:number) { return `2026-12-${String(n).padStart(2,'0')}` }
+function categoryName(v:string) { return ({small:'Маленькое задание',call:'Время вместе · созвон',quest:'Мини-квест',meeting:'Личная встреча'} as Record<string,string>)[v]??v }
+function planningName(v:string) { return ({spontaneous:'Спонтанно',plan_ahead:'Договориться заранее',coordinate_all:'Согласовать время всех троих'} as Record<string,string>)[v]??v }
+function budgetName(v:string) { return ({free:'Бесплатно',under_500:'До 500 ₽',over_500:'Более 500 ₽',unknown:'Неизвестно'} as Record<string,string>)[v]??v }
 export default function App() {
-  const [profile, setProfile] = useState<Profile | null>(null)
-  const [token, setToken] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [signingIn, setSigningIn] = useState(false)
-  const [error, setError] = useState('')
-  const [daysOpened, setDaysOpened] = useState<Record<string, DayRow>>({})
-  const [selected, setSelected] = useState<OpenResult | DayRow | null>(null)
-  const [opening, setOpening] = useState(false)
-  const [notice, setNotice] = useState('')
-
-  const loadCalendar = useCallback(async () => {
-    if (!supabase) return
-    const { data, error: daysError } = await supabase.from('calendar_days').select('calendar_date,task_id,opened_at,original_title,original_description').order('calendar_date')
-    if (daysError) { setError('Не удалось загрузить календарь: ' + daysError.message); return }
-    const rows = (data ?? []) as DayRow[]
-    const ids = rows.map(row => row.task_id)
-    let tasksById: Record<string, Task> = {}
-    if (ids.length) {
-      const { data: tasks, error: tasksError } = await supabase.from('tasks').select('id,title,description,category,duration_minutes,planning,budget,constraints').in('id', ids)
-      if (tasksError) { setError('Не удалось загрузить задания: ' + tasksError.message); return }
-      tasksById = Object.fromEntries((tasks ?? []).map((task: Task) => [task.id, task]))
-    }
-    setDaysOpened(Object.fromEntries(rows.map(row => [row.calendar_date, { ...row, task: tasksById[row.task_id] }])))
-  }, [])
-
-  const loadProfile = useCallback(async () => {
-    if (!supabase) return null
-    const { data, error: profileError } = await supabase.rpc('get_my_participant')
-    if (profileError) throw profileError
-    const row = Array.isArray(data) ? data[0] : data
-    return (row ?? null) as Profile | null
-  }, [])
-
-  useEffect(() => {
-    let active = true
-    async function init() {
-      if (!supabase) { setLoading(false); return }
-      try {
-        const { data: { session } } = await supabase.auth.getSession()
-        if (session) {
-          const current = await loadProfile()
-          if (active && current) { setProfile(current); await loadCalendar() }
-        }
-      } catch (e) {
-        if (active) setError(e instanceof Error ? e.message : 'Не удалось проверить вход')
-      } finally { if (active) setLoading(false) }
-    }
-    void init()
-    return () => { active = false }
-  }, [loadCalendar, loadProfile])
-
-  async function signIn(e: FormEvent) {
-    e.preventDefault()
-    if (!supabase || !token.trim()) return
-    setSigningIn(true); setError('')
-    try {
-      const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
-      if (!sessionData.session) {
-        const { error: authError } = await supabase.auth.signInAnonymously()
-        if (authError) throw authError
-      } else if (sessionError) throw sessionError
-      const { error: claimError } = await supabase.rpc('claim_participant_invite', { p_token: token.trim() })
-      if (claimError) throw claimError
-      const current = await loadProfile()
-      if (!current) throw new Error('Приглашение принято, но профиль не найден. Обновите страницу.')
-      setProfile(current); setToken(''); await loadCalendar()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось войти. Проверьте код приглашения.')
-    } finally { setSigningIn(false) }
-  }
-
-  async function openDay(n: number) {
-    if (!supabase || !profile) return
-    const date = dateForDay(n)
-    const existing = daysOpened[date]
-    if (existing) { setSelected(existing); return }
-    const today = zurichDate()
-    if (date > today) { setNotice('Это окошко пока закрыто. Возвращайтесь в нужный день ✨'); return }
-    if (date < today) { setNotice('Этот день уже прошёл — пропущенные окошки не накапливаются.'); return }
-    setOpening(true); setError(''); setNotice('')
-    try {
-      const { data, error: openError } = await supabase.rpc('open_advent_day')
-      if (openError) throw openError
-      const result = data as OpenResult
-      setSelected(result)
-      await loadCalendar()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не удалось открыть задание')
-    } finally { setOpening(false) }
-  }
-
-  const today = zurichDate()
-  return <main className="shell">
-    <header className="top"><a className="brand" href="./">✳ <span>наша маленькая зима</span></a><span className="year">ДЕКАБРЬ · 2026</span></header>
-    <section className="hero"><p className="eyebrow">✦ ТРИ ПОДРУГИ · ОДИН АДВЕНТ ✦</p><h1>24 повода<br/><em>быть ближе</em></h1><p className="intro">Маленькие сюрпризы, общие истории и немного рождественского волшебства — каждый день до праздника.</p><div className="friends">{names.map((name, i) => <span key={name}>{i > 0 && <i>✦</i>}{name}</span>)}</div></section>
-    {!isSupabaseConfigured && <section className="login-card"><h2>Подключение ещё не настроено</h2><p>Не удалось получить настройки Supabase. Проверьте секреты GitHub Actions и повторите сборку.</p></section>}
-    {isSupabaseConfigured && !profile && <section className="login-card"><p className="eyebrow small">ВАШ ЛИЧНЫЙ КЛЮЧИК</p><h2>Войдите в наш адвент</h2><p>Введите персональный код-приглашение, который получила именно ты. После входа календарь будет помнить твой профиль на этом устройстве.</p><form onSubmit={signIn}><input value={token} onChange={e => setToken(e.target.value)} placeholder="Код приглашения" autoComplete="off" required/><button className="action" disabled={signingIn || loading}>{signingIn ? 'Открываем дверь…' : 'Войти в календарь'}</button></form>{loading && <p className="login-hint">Проверяем сохранённый вход…</p>}</section>}
-    {profile && <section className="welcome-line"><span>Ты вошла как <b>{profile.display_name}</b></span><button onClick={async () => { await supabase?.auth.signOut(); setProfile(null); setDaysOpened({}); setSelected(null) }}>Выйти</button></section>}
-    {profile && <section className="calendar-wrap"><div className="calendar-title"><div><p className="eyebrow small">ОТКРЫВАЙТЕ ПО ОДНОМУ</p><h2>Ваш декабрьский календарь</h2></div><span className="total">24 <small>дня</small></span></div><div className="calendar">{days.map(n => {
-      const date = dateForDay(n); const opened = daysOpened[date]; const isToday = date === today; const future = date > today
-      return <button key={n} disabled={future || opening} className={`door tone-${(n-1)%8} ${isToday?'today':''} ${opened?'opened':''} ${future?'future':''}`} onClick={() => void openDay(n)} aria-label={`День ${n}`}><span className="num">{String(n).padStart(2,'0')}</span><span className="orn">{opened?'✧':symbols[(n-1)%8]}</span><span className="door-label">{opened?'открыто':isToday?'сегодня':future?'скоро':'закрыто'}</span></button>
-    })}</div><div className="legend"><span>🟡 Сегодня</span><span>✧ Открытое задание</span><span>❄ Будущие дни закрыты</span></div></section>}
-    {notice && <p className="notice">{notice}</p>}{error && <p className="error-message">{error}</p>}
-    <footer><b>✳</b><p>С любовью, для вас троих</p><small>ЛЕНА · МАША · ПОЛИНА</small></footer>
-    {selected && <div className="backdrop" onClick={() => setSelected(null)}><section className="modal task-modal" role="dialog" aria-modal="true" onClick={e => e.stopPropagation()}><button className="close" onClick={() => setSelected(null)}>×</button><b className="spark">✧</b><p className="eyebrow">ВАШЕ ОБЩЕЕ ЗАДАНИЕ</p><h2>{selected.task?.title ?? ('original_title' in selected ? selected.original_title : '')}</h2><p>{selected.task?.description ?? ('original_description' in selected ? selected.original_description : '')}</p>{selected.task && <div className="task-meta"><span>{categoryName(selected.task.category)}</span>{selected.task.duration_minutes && <span>Около {selected.task.duration_minutes} мин.</span>}<span>{planningName(selected.task.planning)}</span><span>{budgetName(selected.task.budget)}</span></div>}{selected.task?.constraints && <p className="task-note">{selected.task.constraints}</p>}<p className="shared-note">Это задание общее для вас троих. Каждая может выполнить его в удобное время.</p><button className="action" onClick={() => setSelected(null)}>Понятно</button></section></div>}
-  </main>
+ const [profile,setProfile]=useState<Profile|null>(null),[token,setToken]=useState(''),[loading,setLoading]=useState(true),[signingIn,setSigningIn]=useState(false)
+ const [error,setError]=useState(''),[notice,setNotice]=useState(''),[tab,setTab]=useState('calendar')
+ const [daysOpened,setDaysOpened]=useState<Record<string,DayRow>>({}),[tasks,setTasks]=useState<Task[]>([])
+ const [selected,setSelected]=useState<DayRow|null>(null),[reports,setReports]=useState<Report[]>([]),[myReport,setMyReport]=useState('')
+ const [feedback,setFeedback]=useState({rating:'',impressions:'',organization_difficulty:'',actual_duration_minutes:'',actual_budget:'',would_repeat:'',suggestions:''})
+ const [taskForm,setTaskForm]=useState(blankTask),[editingTask,setEditingTask]=useState<string|null>(null),[saving,setSaving]=useState(false)
+ const [completionIds,setCompletionIds]=useState<string[]>([]),[media,setMedia]=useState<any[]>([])
+ const loadCalendar=useCallback(async()=>{
+  if(!supabase)return
+  const {data,error:e}=await supabase.from('calendar_days').select('calendar_date,task_id,opened_at,original_title,original_description').order('calendar_date')
+  if(e){setError(e.message);return}
+  const rows=(data??[]) as DayRow[],ids=rows.map(x=>x.task_id);let byId:Record<string,Task>={}
+  if(ids.length){const {data:t,error:te}=await supabase.from('tasks').select('*').in('id',ids);if(te){setError(te.message);return};byId=Object.fromEntries((t??[]).map((x:Task)=>[x.id,x]))}
+  setDaysOpened(Object.fromEntries(rows.map(x=>[x.calendar_date,{...x,task:byId[x.task_id]}])))
+ },[])
+ const loadTasks=useCallback(async()=>{
+  if(!supabase)return
+  const {data,error:e}=await supabase.from('tasks').select('*').order('created_at',{ascending:false})
+  if(e){setError(e.message);return};setTasks((data??[]) as Task[])
+ },[])
+ const loadProfile=useCallback(async()=>{if(!supabase)return null;const {data,error:e}=await supabase.rpc('get_my_participant');if(e)throw e;return (Array.isArray(data)?data[0]:data??null) as Profile|null},[])
+ const refresh=useCallback(async()=>{await Promise.all([loadCalendar(),loadTasks()])},[loadCalendar,loadTasks])
+ useEffect(()=>{let alive=true;async function init(){if(!supabase){setLoading(false);return}try{const {data:{session}}=await supabase.auth.getSession();if(session){const p=await loadProfile();if(alive&&p){setProfile(p);await refresh()}}}catch(e){if(alive)setError(e instanceof Error?e.message:'Ошибка входа')}finally{if(alive)setLoading(false)}}void init();return()=>{alive=false}},[loadProfile,refresh])
+ async function signIn(e:FormEvent){e.preventDefault();if(!supabase||!token.trim())return;setSigningIn(true);setError('');try{const {data:{session}}=await supabase.auth.getSession();if(!session){const {error:e}=await supabase.auth.signInAnonymously();if(e)throw e}const {error:e}=await supabase.rpc('claim_participant_invite',{p_token:token.trim()});if(e)throw e;const p=await loadProfile();if(!p)throw new Error('Профиль не найден');setProfile(p);setToken('');await refresh()}catch(e){setError(e instanceof Error?e.message:'Не удалось войти')}finally{setSigningIn(false)}}
+ async function openDay(n:number){if(!supabase)return;const date=dateForDay(n),found=daysOpened[date];if(found){setSelected(found);await loadTaskDetails(found.task_id);return}const today=zurichDate();if(date>today){setNotice('Это окошко пока закрыто ✨');return}if(date<today){setNotice('Пропущенные дни не накапливаются.');return}setSaving(true);setError('');try{const {data,error:e}=await supabase.rpc('open_advent_day');if(e)throw e;await refresh();const row=(await supabase.from('calendar_days').select('calendar_date,task_id,opened_at,original_title,original_description').eq('calendar_date',date).single()).data as DayRow;const task=(await supabase.from('tasks').select('*').eq('id',row.task_id).single()).data as Task;const item={...row,task};setSelected(item);await loadTaskDetails(row.task_id)}catch(e){setError(e instanceof Error?e.message:'Не удалось открыть день')}finally{setSaving(false)}}
+ async function loadTaskDetails(taskId:string){if(!supabase||!profile)return;const {data:r}=await supabase.from('reports').select('*').eq('task_id',taskId);setReports((r??[]) as Report[]);const mine=(r??[]).find((x:any)=>x.participant_id===profile.participant_id);setMyReport(mine?.content??'');const {data:c}=await supabase.from('completions').select('participant_id').eq('task_id',taskId);setCompletionIds((c??[]).map((x:any)=>x.participant_id));const {data:m}=await supabase.from('report_media').select('*').in('report_id',(r??[]).map((x:any)=>x.id));setMedia(m??[]);const {data:f}=await supabase.from('feedback').select('*').eq('task_id',taskId).eq('participant_id',profile.participant_id).maybeSingle();if(f)setFeedback({rating:String(f.rating??''),impressions:f.impressions??'',organization_difficulty:f.organization_difficulty??'',actual_duration_minutes:String(f.actual_duration_minutes??''),actual_budget:f.actual_budget??'',would_repeat:f.would_repeat===null?'':String(f.would_repeat),suggestions:f.suggestions??''})}
+ async function saveTask(e:FormEvent){e.preventDefault();if(!supabase||!profile)return;setSaving(true);setError('');try{const payload={creator_id:profile.participant_id,title:taskForm.title.trim(),description:taskForm.description.trim(),category:taskForm.category,duration_minutes:taskForm.duration_minutes?Number(taskForm.duration_minutes):null,planning:taskForm.planning,budget:taskForm.budget,constraints:taskForm.constraints.trim()||null,is_extra:taskForm.is_extra,status:'draft'};const q=editingTask?supabase.from('tasks').update(payload).eq('id',editingTask):supabase.from('tasks').insert(payload);const {error:e}=await q;if(e)throw e;setTaskForm(blankTask);setEditingTask(null);await loadTasks();setNotice('Задание сохранено как черновик. Лена сможет проверить его перед выдачей.')}catch(e){setError(e instanceof Error?e.message:'Не удалось сохранить задание')}finally{setSaving(false)}}
+ async function approveTask(t:Task){if(!supabase)return;const {error:e}=await supabase.from('tasks').update({status:'ready'}).eq('id',t.id);if(e)setError(e.message);else await loadTasks()}
+ async function saveReport(){if(!supabase||!profile||!selected)return;setSaving(true);try{const existing=reports.find(x=>x.participant_id===profile.participant_id);const payload={task_id:selected.task_id,participant_id:profile.participant_id,content:myReport,is_finalized:false,updated_at:new Date().toISOString()};const {error:e}=existing?await supabase.from('reports').update({content:myReport,updated_at:payload.updated_at}).eq('id',existing.id):await supabase.from('reports').insert(payload);if(e)throw e;await loadTaskDetails(selected.task_id);setNotice('Отчёт сохранён для всех троих.')}catch(e){setError(e instanceof Error?e.message:'Не удалось сохранить отчёт')}finally{setSaving(false)}}
+ async function markComplete(){if(!supabase||!profile||!selected)return;const {error:e}=await supabase.from('completions').insert({task_id:selected.task_id,participant_id:profile.participant_id});if(e&& !e.message.toLowerCase().includes('duplicate'))setError(e.message);else await loadTaskDetails(selected.task_id)}
+ async function saveFeedback(e:FormEvent){e.preventDefault();if(!supabase||!profile||!selected)return;const {error:e2}=await supabase.from('feedback').upsert({task_id:selected.task_id,participant_id:profile.participant_id,rating:feedback.rating?Number(feedback.rating):null,impressions:feedback.impressions,organization_difficulty:feedback.organization_difficulty,actual_duration_minutes:feedback.actual_duration_minutes?Number(feedback.actual_duration_minutes):null,actual_budget:feedback.actual_budget||null,would_repeat:feedback.would_repeat===''?null:feedback.would_repeat==='true',suggestions:feedback.suggestions,updated_at:new Date().toISOString()},{onConflict:'task_id,participant_id'});if(e2)setError(e2.message);else setNotice('Личная обратная связь сохранена. Её видишь ты и организатор.')}
+ async function uploadFile(file:File,reportId:string){if(!supabase||!profile)return;const path=`${selected?.task_id}/${profile.participant_id}/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g,'_')}`;const {error:e}=await supabase.storage.from('Advent Media').upload(path,file);if(e){setError(e.message);return}const {error:me}=await supabase.from('report_media').insert({report_id:reportId,storage_path:path,file_name:file.name,mime_type:file.type});if(me)setError(me.message);else if(selected)await loadTaskDetails(selected.task_id)}
+ const today=zurichDate()
+ return <main className="shell">
+ <header className="top"><a className="brand" href="./">✳ <span>наша маленькая зима</span></a><span className="year">ДЕКАБРЬ · 2026</span></header>
+ <section className="hero"><p className="eyebrow">✦ ТРИ ПОДРУГИ · ОДИН АДВЕНТ ✦</p><h1>24 повода<br/><em>быть ближе</em></h1><p className="intro">Маленькие сюрпризы, общие истории и немного рождественского волшебства — каждый день до праздника.</p><div className="friends">{names.map((n,i)=><span key={n}>{i>0&&<i>✦</i>}{n}</span>)}</div></section>
+ {!isSupabaseConfigured&&<section className="login-card"><h2>Подключение не настроено</h2><p>Проверьте секреты GitHub Actions.</p></section>}
+ {isSupabaseConfigured&&!profile&&<section className="login-card"><p className="eyebrow small">ВАШ ЛИЧНЫЙ КЛЮЧИК</p><h2>Войдите в наш адвент</h2><p>Введите персональный код приглашения.</p><form onSubmit={signIn}><input value={token} onChange={e=>setToken(e.target.value)} placeholder="Код приглашения" autoComplete="off" required/><button className="action" disabled={signingIn||loading}>{signingIn?'Открываем дверь…':'Войти в календарь'}</button></form>{loading&&<p>Проверяем сохранённый вход…</p>}</section>}
+ {profile&&<><section className="welcome-line"><span>Ты вошла как <b>{profile.display_name}</b></span><button onClick={async()=>{await supabase?.auth.signOut();setProfile(null)}}>Выйти</button></section>
+ <nav className="tabs"><button className={tab==='calendar'?'active':''} onClick={()=>setTab('calendar')}>Календарь</button><button className={tab==='tasks'?'active':''} onClick={()=>setTab('tasks')}>Мои задания</button><button className={tab==='album'?'active':''} onClick={()=>setTab('album')}>Общий альбом</button>{profile.is_organizer&&<button className={tab==='admin'?'active':''} onClick={()=>setTab('admin')}>Управление</button>}</nav>
+ {tab==='calendar'&&<section className="calendar-wrap"><div className="calendar-title"><div><p className="eyebrow small">ОТКРЫВАЙТЕ ПО ОДНОМУ</p><h2>Ваш декабрьский календарь</h2></div><span className="total">24 <small>дня</small></span></div><div className="calendar">{days.map(n=>{const date=dateForDay(n),opened=daysOpened[date],isToday=date===today,future=date>today,missed=date<today&&!opened;return <button key={n} disabled={future||missed||saving} className={`door tone-${(n-1)%8} ${isToday?'today':''} ${opened?'opened':''} ${future?'future':''} ${missed?'missed':''}`} onClick={()=>void openDay(n)} aria-label={`День ${n}`}><span className="num">{String(n).padStart(2,'0')}</span><span className="orn">{opened?'✧':future?'❄':isToday?'●':'·'}</span><span className="door-label">{opened?'открыто':isToday?'сегодня':future?'скоро':'пропущено'}</span></button>})}</div><div className="legend"><span>● Сегодня</span><span>✧ Открытое задание</span><span>❄ Будущие дни закрыты</span><span>· Пропущено</span></div></section>}
+ {tab==='tasks'&&<section className="panel"><p className="eyebrow small">ТВОЙ ВКЛАД В АДВЕНТ</p><h2>Мои задания</h2><p>Добавляй идеи для всех троих. Новые задания попадут в очередь на проверку организатором.</p><form className="task-form" onSubmit={saveTask}><label>Название<input required value={taskForm.title} onChange={e=>setTaskForm({...taskForm,title:e.target.value})} maxLength={120}/></label><label>Описание для вас троих<textarea required value={taskForm.description} onChange={e=>setTaskForm({...taskForm,description:e.target.value})}/></label><div className="form-grid"><label>Категория<select value={taskForm.category} onChange={e=>setTaskForm({...taskForm,category:e.target.value})}><option value="small">Маленькое задание</option><option value="call">Созвон</option><option value="quest">Мини-квест</option><option value="meeting">Личная встреча</option></select></label><label>Длительность, минут<input type="number" min="1" value={taskForm.duration_minutes} onChange={e=>setTaskForm({...taskForm,duration_minutes:e.target.value})}/></label><label>Планирование<select value={taskForm.planning} onChange={e=>setTaskForm({...taskForm,planning:e.target.value})}><option value="spontaneous">Спонтанно</option><option value="plan_ahead">Заранее</option><option value="coordinate_all">Согласовать всех</option></select></label><label>Бюджет<select value={taskForm.budget} onChange={e=>setTaskForm({...taskForm,budget:e.target.value})}><option value="free">Бесплатно</option><option value="under_500">До 500 ₽</option><option value="over_500">Более 500 ₽</option><option value="unknown">Неизвестно</option></select></label></div><label>Ограничения / комментарии<textarea value={taskForm.constraints} onChange={e=>setTaskForm({...taskForm,constraints:e.target.value})}/></label><label className="checkline"><input type="checkbox" checked={taskForm.is_extra} onChange={e=>setTaskForm({...taskForm,is_extra:e.target.checked})}/> Дополнительное задание сверх обязательной квоты</label><button className="action" disabled={saving}>{editingTask?'Сохранить изменения':'Добавить задание'}</button></form><h3>Добавленные мной</h3>{tasks.filter(t=>t.creator_id===profile.participant_id).map(t=><article className="task-row" key={t.id}><b>{t.title}</b><span>{categoryName(t.category)} · {t.status==='draft'?'На проверке':t.status}</span>{t.status!=='assigned'&&<button onClick={()=>{setEditingTask(t.id);setTaskForm({title:t.title,description:t.description,category:t.category,duration_minutes:String(t.duration_minutes??''),planning:t.planning,budget:t.budget,constraints:t.constraints??'',is_extra:t.is_extra})}}>Редактировать</button>}</article>)}</section>}
+ {tab==='admin'&&<section className="panel"><p className="eyebrow small">ТОЛЬКО ДЛЯ ОРГАНИЗАТОРА</p><h2>Управление заданиями</h2><p>Проверь задания перед включением в общую очередь. Черновики не участвуют в выдаче.</p>{tasks.map(t=><article className="task-row" key={t.id}><b>{t.title}</b><span>{t.creator_id===profile.participant_id?'Твоё задание':'Задание участницы'} · {categoryName(t.category)} · {t.status}</span>{t.status==='draft'&&<button onClick={()=>void approveTask(t)}>Одобрить и добавить в очередь</button>}</article>)}</section>}
+ {tab==='album'&&<section className="panel"><p className="eyebrow small">ВАШИ ОБЩИЕ ВОСПОМИНАНИЯ</p><h2>Общий альбом</h2><p>Медиа появляются здесь после прикрепления к отчётам. Их видят все три участницы.</p>{media.length?media.map(m=><article className="task-row" key={m.id}>{m.file_name} · {m.mime_type}</article>):<p>Пока здесь пусто — добавьте фото или файл в отчёт к открытому заданию.</p>}</section>}
+ </>}
+ {notice&&<p className="notice">{notice}</p>}{error&&<p className="error-message">{error}</p>}
+ <footer><b>✳</b><p>С любовью, для вас троих</p><small>ЛЕНА · МАША · ПОЛИНА</small></footer>
+ {selected&&<div className="backdrop" onClick={()=>setSelected(null)}><section className="modal task-modal wide-modal" role="dialog" aria-modal="true" onClick={e=>e.stopPropagation()}><button className="close" onClick={()=>setSelected(null)}>×</button><b className="spark">✧</b><p className="eyebrow">ВАШЕ ОБЩЕЕ ЗАДАНИЕ</p><h2>{selected.task?.title??selected.original_title}</h2><p>{selected.task?.description??selected.original_description}</p>{selected.task&&<div className="task-meta"><span>{categoryName(selected.task.category)}</span><span>{selected.task.duration_minutes??'—'} мин.</span><span>{planningName(selected.task.planning)}</span><span>{budgetName(selected.task.budget)}</span></div>}{selected.task?.constraints&&<p className="task-note">{selected.task.constraints}</p>}<div className="completion-strip"><b>Выполнение: {completionIds.length}/3</b><span>{names.map((n,i)=><i key={n} className={completionIds.length>i?'done':''}>{n}</i>)}</span></div>{!completionIds.includes(profile?.participant_id??'')&&<button className="action" onClick={()=>void markComplete()}>Отметить выполненным</button>}<div className="report-area"><h3>Мой отчёт</h3><p>Отчёт виден всем троим. Его можно дополнять после выполнения.</p><textarea value={myReport} onChange={e=>setMyReport(e.target.value)} placeholder="Расскажите, как всё прошло…"/><button className="action" onClick={()=>void saveReport()} disabled={saving}>Сохранить отчёт</button>{reports.filter(r=>r.participant_id!==profile?.participant_id).map(r=><article className="task-row" key={r.id}><b>Отчёт подруги</b><p>{r.content}</p></article>)}{reports.filter(r=>r.participant_id===profile?.participant_id).map(r=><label className="upload-label" key={r.id}>Прикрепить фото, видео или файл<input type="file" onChange={e=>{const f=e.target.files?.[0];if(f)void uploadFile(f,r.id)}}/></label>)}</div><form className="report-area private-feedback" onSubmit={saveFeedback}><h3>Личная обратная связь</h3><p>Эта форма приватна для двух других участниц. Её видит организатор.</p><label>Оценка от 1 до 5<input type="number" min="1" max="5" value={feedback.rating} onChange={e=>setFeedback({...feedback,rating:e.target.value})}/></label><label>Впечатления<textarea value={feedback.impressions} onChange={e=>setFeedback({...feedback,impressions:e.target.value})}/></label><label>Сложность организации<textarea value={feedback.organization_difficulty} onChange={e=>setFeedback({...feedback,organization_difficulty:e.target.value})}/></label><label>Фактическое время, минут<input type="number" value={feedback.actual_duration_minutes} onChange={e=>setFeedback({...feedback,actual_duration_minutes:e.target.value})}/></label><label>Фактический бюджет<input value={feedback.actual_budget} onChange={e=>setFeedback({...feedback,actual_budget:e.target.value})}/></label><label>Повторили бы?<select value={feedback.would_repeat} onChange={e=>setFeedback({...feedback,would_repeat:e.target.value})}><option value="">Не отвечать</option><option value="true">Да</option><option value="false">Нет</option></select></label><label>Предложения<textarea value={feedback.suggestions} onChange={e=>setFeedback({...feedback,suggestions:e.target.value})}/></label><button className="action">Сохранить личную ОС</button></form><button className="action secondary" onClick={()=>setSelected(null)}>Закрыть</button></section></div>}
+ </main>
 }
