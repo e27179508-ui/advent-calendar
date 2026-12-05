@@ -84,14 +84,14 @@ BEGIN
 
   -- Reordering is allowed only: the incoming source IDs must be exactly the
   -- same set as those already assigned to these unopened dates.
-  SELECT array_agg(DISTINCT source_id ORDER BY source_id) INTO v_old_ids
+  SELECT array_agg(DISTINCT u.source_id ORDER BY u.source_id) INTO v_old_ids
   FROM public.advent_private_schedule ps
+  CROSS JOIN LATERAL unnest(ps.source_ids) AS u(source_id)
   WHERE ps.calendar_date >= v_today
     AND NOT EXISTS (
       SELECT 1 FROM public.calendar_days cd
       WHERE cd.calendar_date = ps.calendar_date
-    )
-  CROSS JOIN LATERAL unnest(ps.source_ids) AS u(source_id);
+    );
 
   SELECT array_agg(source_id ORDER BY source_id) INTO v_new_ids
   FROM (
